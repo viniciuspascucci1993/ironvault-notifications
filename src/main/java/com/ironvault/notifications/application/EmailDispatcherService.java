@@ -11,11 +11,14 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
+import java.util.Map;
 import java.util.UUID;
 
 @Service
 @Slf4j
 public class EmailDispatcherService {
+
+    private static final int MAX_ERROR_LENGTH = 255;
 
     private final TemplateNotificationService templateNotificationService;
     private final NotificationEventRepositoryPort eventRepositoryPort;
@@ -32,7 +35,11 @@ public class EmailDispatcherService {
         this.emailSenderPort = emailSenderPort;
     }
 
-    public void dispatch(NotificationEvent event) {
+    /**
+     * @param event   evento já gravado, sem os valores sensíveis
+     * @param payload dados completos, usados só para montar o e-mail
+     */
+    public void dispatch(NotificationEvent event, Map<String, String> payload) {
 
         NotificationLog notificationLog  = new NotificationLog(
                 UUID.randomUUID(),
@@ -46,7 +53,9 @@ public class EmailDispatcherService {
         );
 
         try {
-            var emailMessage = templateNotificationService.build(event);
+            var emailMessage = templateNotificationService.build(new NotificationEvent(
+                    event.getId(), event.getType(), event.getStatus(), event.getSourceService(),
+                    payload, event.getCreatedAt(), null));
             emailSenderPort.send(emailMessage);
 
             notificationLog .setStatus(NotificationStatus.SENT);
@@ -63,7 +72,7 @@ public class EmailDispatcherService {
 
         } catch (Exception ex) {
             notificationLog .setStatus(NotificationStatus.FAILED);
-            notificationLog .setErrorMessage(ex.getMessage());
+            notificationLog .setErrorMessage(truncate(ex.getMessage()));
             logRepositoryPort.save(notificationLog );
 
             event.setStatus(NotificationStatus.FAILED);
@@ -74,5 +83,11 @@ public class EmailDispatcherService {
                     event.getId(), ex.getMessage());
         }
 
+    }
+
+    private String truncate(String message) {
+        return message == null || message.length() <= MAX_ERROR_LENGTH
+                ? message
+                : message.substring(0, MAX_ERROR_LENGTH);
     }
 }
